@@ -1,3 +1,4 @@
+
 name: Build PhotoGlass for Cydia
 on:
   workflow_dispatch:
@@ -38,7 +39,7 @@ jobs:
           Package: ie.morgan.photoglass
           Name: PhotoGlass
           Architecture: iphoneos-arm
-          Version: 0.1.0
+          Version: 0.2.0
           Section: Tweaks
           Maintainer: Morgan
           Author: Morgan
@@ -53,8 +54,8 @@ jobs:
           <key>CFBundleExecutable</key><string>PhotoGlass</string>
           <key>CFBundleIdentifier</key><string>ie.morgan.photoglass</string>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>1</string>
-          <key>CFBundleShortVersionString</key><string>0.1.0</string>
+          <key>CFBundleVersion</key><string>2</string>
+          <key>CFBundleShortVersionString</key><string>0.2.0</string>
           <key>MinimumOSVersion</key><string>6.0</string>
           <key>UIDeviceFamily</key><array><integer>1</integer></array>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -88,7 +89,7 @@ jobs:
               tabs.selectedSegmentIndex=0;
               [tabs addTarget:self action:@selector(change:) forControlEvents:UIControlEventValueChanged];
               _names=[album(0) mutableCopy];
-              UIView *head=[[UIView alloc] initWithFrame:CGRectMake(0,0,320,230)];
+              UIView *head=[[UIView alloc] initWithFrame:CGRectMake(0,0,320,276)];
               _preview=[[PGFrame alloc] initWithFrame:CGRectMake(86,54,148,148)];
               [head addSubview:tabs]; [head addSubview:_preview];
               UILabel *label=[[UILabel alloc] initWithFrame:CGRectMake(0,202,320,28)];
@@ -98,10 +99,29 @@ jobs:
               label.font=[UIFont boldSystemFontOfSize:14];
               label.text=@"Tap + to add · Tap a row to crop";
               [head addSubview:label];
+              UILabel *caption=[[UILabel alloc] initWithFrame:CGRectMake(14,230,200,40)];
+              caption.backgroundColor=UIColor.clearColor;
+              caption.font=[UIFont boldSystemFontOfSize:15];
+              caption.textColor=label.textColor;
+              caption.text=@"Always show Home Screen +";
+              caption.adjustsFontSizeToFitWidth=YES;
+              [head addSubview:caption];
+              UISwitch *toggle=[[UISwitch alloc] initWithFrame:CGRectMake(224,236,80,30)];
+              toggle.on=[[NSDictionary dictionaryWithContentsOfFile:PGDIR @"/button.plist"][@"always"] boolValue];
+              [toggle addTarget:self action:@selector(togglePlus:) forControlEvents:UIControlEventValueChanged];
+              [head addSubview:toggle];
               self.tableView.tableHeaderView=head;
               _preview.picture.image=photo(_names.count ? _names[0] : nil);
               if (![[NSFileManager defaultManager] createDirectoryAtPath:PGDIR withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@(0700)} error:nil])
                   [self warn:@"Cannot create the local photo folder."];
+          }
+          - (void)togglePlus:(UISwitch *)toggle {
+
+              if (![@{@"always":@(toggle.on)} writeToFile:PGDIR @"/button.plist" atomically:YES]) {
+                  toggle.on=!toggle.on;
+                  [self warn:@"Cannot save Home Screen setting."]; return;
+              }
+              notify_post(PGNOTE);
           }
           - (void)change:(UISegmentedControl *)tabs {
               [self setEditing:NO animated:NO];
@@ -249,6 +269,7 @@ jobs:
           @interface PGIcons : NSObject
           + (id)sharedInstance;
           - (BOOL)isEditing;
+          - (BOOL)isJittering;
           @end
 
           @interface PGPage : NSObject <UIActionSheetDelegate>
@@ -266,6 +287,31 @@ jobs:
           static NSTimer *ticker;
           static int token;
           static char pgOwner;
+          static BOOL alwaysPlus;
+          static void loadButton(void) {
+              alwaysPlus=[[NSDictionary dictionaryWithContentsOfFile:PGDIR @"/button.plist"][@"always"] boolValue];
+          }
+          static BOOL wobbling(PGIcons *v) {
+              return ([v respondsToSelector:@selector(isEditing)] && [v isEditing]) ||
+                     ([v respondsToSelector:@selector(isJittering)] && [v isJittering]);
+          }
+          static void discover(UIView *v, Class list, int depth) {
+              if(depth>18 || v.hidden || v.alpha<0.01) return;
+              NSString *name=NSStringFromClass(v.class);
+              if([name rangeOfString:@"DockIconList"].location!=NSNotFound ||
+                 [name rangeOfString:@"FolderIconList"].location!=NSNotFound) return;
+              if ((list && [v isKindOfClass:list]) || [name isEqualToString:@"SBRootIconListView"]) {
+                  if(v.bounds.size.height<310 || v.bounds.size.width<260) return;
+                  if(!objc_getAssociatedObject(v,&pgOwner)) {
+                      PGPage *p=[PGPage new]; p.page=v;
+                      objc_setAssociatedObject(v,&pgOwner,p,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                      [pages addObject:p];
+                  }
+                  return;
+              }
+              if([name hasSuffix:@"IconView"]) return;
+              for(UIView *child in v.subviews) discover(child,list,depth+1);
+          }
 
           static CGRect cell(UIView *page,int n) {
               CGFloat w=page.bounds.size.width/4, h=page.bounds.size.height/5;
@@ -324,23 +370,43 @@ jobs:
           - (void)dealloc { _sheet.delegate=nil; }
           - (void)tick:(BOOL)editing {
               UIView *p=_page;
-              if(!p.window || p.bounds.size.width<300 || p.bounds.size.width>340 || p.bounds.size.height<365 || p.bounds.size.height>470) return;
+              if(!p.window || p.hidden || p.bounds.size.height<310) { _plus.hidden=YES; return; }
               CGRect visible=[p convertRect:p.bounds toView:p.window];
-              if(fabs(CGRectGetMidX(visible)-CGRectGetMidX(p.window.bounds))>12) return;
+              if(fabs(CGRectGetMidX(visible)-CGRectGetMidX(p.window.bounds))>32) { _plus.hidden=YES; return; }
               UIView *parent=p.superview;
               while(parent && ![parent isKindOfClass:UIScrollView.class]) parent=parent.superview;
-              if (!parent || parent.bounds.size.width<=0) return;
+              if (!parent || parent.bounds.size.width<=0) { _plus.hidden=YES; return; }
               NSInteger number=lround(CGRectGetMinX([p convertRect:p.bounds toView:parent])/parent.bounds.size.width);
               NSString *key=[NSString stringWithFormat:@"page-%ld",(long)number];
               if(![_key isEqual:key]) { self.key=key; [self reload]; }
-              if(editing && !_plus) {
-                  _plus=[UIButton buttonWithType:UIButtonTypeContactAdd];
-                  _plus.frame=CGRectMake(p.bounds.size.width-38,0,38,34);
-                  [_plus addTarget:self action:@selector(pick) forControlEvents:UIControlEventTouchUpInside];
-                  [p addSubview:_plus];
+              if(!editing) editing=wobbling((PGIcons *)p);
+              for(UIView *v in p.subviews) {
+                  if(editing) break;
+                  if([NSStringFromClass(v.class) hasSuffix:@"IconView"]) editing=wobbling((PGIcons *)v);
               }
-              _plus.hidden=!editing;
-              if(editing) [p bringSubviewToFront:_plus];
+              BOOL show=editing || alwaysPlus;
+              if(show && !_plus) {
+                  _plus=[UIButton buttonWithType:UIButtonTypeCustom];
+                  [_plus setTitle:@"+" forState:UIControlStateNormal];
+                  _plus.titleLabel.font=[UIFont boldSystemFontOfSize:30];
+                  _plus.accessibilityLabel=@"Add PhotoGlass widget";
+                  _plus.backgroundColor=[UIColor colorWithRed:.10 green:.38 blue:.78 alpha:.98];
+                  _plus.layer.cornerRadius=12;
+                  _plus.layer.borderColor=UIColor.whiteColor.CGColor;
+                  _plus.layer.borderWidth=1.5;
+                  CAGradientLayer *gloss=[CAGradientLayer layer];
+                  gloss.colors=@[(id)[UIColor colorWithWhite:1 alpha:.45].CGColor,(id)UIColor.clearColor.CGColor];
+                  gloss.frame=CGRectMake(0,0,44,21); gloss.cornerRadius=10;
+                  [_plus.layer insertSublayer:gloss atIndex:0];
+                  [_plus addTarget:self action:@selector(pick) forControlEvents:UIControlEventTouchUpInside];
+              }
+              if(show) {
+                  CGRect area=[p convertRect:p.window.bounds fromView:p.window];
+                  _plus.frame=CGRectMake(MIN(CGRectGetMaxX(area),CGRectGetMaxX(p.bounds))-48,MAX(CGRectGetMinY(p.bounds),CGRectGetMinY(area)+20)+2,44,38);
+                  if(_plus.superview!=p) [p addSubview:_plus];
+                  if(p.subviews.lastObject!=_plus) [p bringSubviewToFront:_plus];
+              }
+              _plus.hidden=!show;
               if(!_names.count) { _frame.hidden=YES; return; }
               int pos=findSpace(occupied(p,_plus,_frame),_width);
               if(pos<0) { _frame.hidden=YES; return; }
@@ -363,31 +429,28 @@ jobs:
               else _frame.picture.image=im;
           }
           + (void)pulse:(NSTimer *)timer {
-              PGIcons *icons=(PGIcons *)[(Class)NSClassFromString(@"SBIconController") sharedInstance];
-              BOOL editing=[icons respondsToSelector:@selector(isEditing)] && [icons isEditing];
+              Class cls=NSClassFromString(@"SBIconController");
+              PGIcons *icons=[cls respondsToSelector:@selector(sharedInstance)] ? (PGIcons *)[cls sharedInstance] : nil;
+              BOOL editing=wobbling(icons);
+              static unsigned cycle;
+              if ((cycle++%4)==0) {
+                  Class list=NSClassFromString(@"SBIconListView");
+                  for(UIWindow *w in UIApplication.sharedApplication.windows)
+                      if(!w.hidden && w.windowLevel<UIWindowLevelAlert) discover(w,list,0);
+              }
               for(PGPage *page in pages.allObjects) [page tick:editing];
           }
           @end
-          static void (*originalLayout)(UIView *,SEL);
-          static void layout(UIView *view,SEL sel) {
-              originalLayout(view,sel);
-              if(objc_getAssociatedObject(view,&pgOwner)) return;
-              PGPage *p=[PGPage new]; p.page=view;
-              objc_setAssociatedObject(view,&pgOwner,p,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-              [pages addObject:p];
-              if(!ticker) ticker=[NSTimer scheduledTimerWithTimeInterval:.55 target:PGPage.class selector:@selector(pulse:) userInfo:nil repeats:YES];
-          }
           __attribute__((constructor)) static void startGlass(void) {
-              @autoreleasepool {
-                  Class list=NSClassFromString(@"SBRootIconListView");
-                  Class icons=NSClassFromString(@"SBIconController");
-                  if(!list || ![list isSubclassOfClass:UIView.class] || ![icons respondsToSelector:@selector(sharedInstance)] || ![icons instancesRespondToSelector:@selector(isEditing)]) return;
+              dispatch_async(dispatch_get_main_queue(), ^{
                   pages=[NSHashTable weakObjectsHashTable];
+                  loadButton();
                   notify_register_dispatch(PGNOTE,&token,dispatch_get_main_queue(),^(int t){
+                      loadButton();
                       for(PGPage *p in pages.allObjects) if(p.key) [p reload];
                   });
-                  MSHookMessageEx(list,@selector(layoutSubviews),(IMP)layout,(IMP *)&originalLayout);
-              }
+                  ticker=[NSTimer scheduledTimerWithTimeInterval:.55 target:PGPage.class selector:@selector(pulse:) userInfo:nil repeats:YES];
+              });
           }
           END_PG
           cat > Glass.h <<'END_PG'
@@ -484,7 +547,7 @@ jobs:
                   off+=size
               assert sign and version, "Check deployment target and signing command for "+f
           PY
-          dpkg-deb -Zgzip --uniform-compression --root-owner-group -b "$work" out/PhotoGlass_0.1.0_iphoneos-arm.deb
+          dpkg-deb -Zgzip --uniform-compression --root-owner-group -b "$work" out/PhotoGlass_0.2.0_iphoneos-arm.deb
           dpkg-deb -c out/*.deb
           END_PG
           cat > test.c <<'END_PG'
