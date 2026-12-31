@@ -1,4 +1,3 @@
-
 name: Build PhotoGlass for Cydia
 on:
   workflow_dispatch:
@@ -39,12 +38,12 @@ jobs:
           Package: ie.morgan.photoglass
           Name: PhotoGlass
           Architecture: iphoneos-arm
-          Version: 0.2.0
+          Version: 0.3.0
           Section: Tweaks
           Maintainer: Morgan
           Author: Morgan
           Depends: mobilesubstrate, firmware (>= 6.0), firmware (<< 7.0)
-          Description: Local photo album and experimental iPhone 5 Home Screen photo frame.
+          Description: Photo, note, weather and Vine widgets for iPhone 5.
           END_PG
           cat > Resources/Info.plist <<'END_PG'
           <?xml version="1.0" encoding="UTF-8"?>
@@ -54,8 +53,8 @@ jobs:
           <key>CFBundleExecutable</key><string>PhotoGlass</string>
           <key>CFBundleIdentifier</key><string>ie.morgan.photoglass</string>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>2</string>
-          <key>CFBundleShortVersionString</key><string>0.2.0</string>
+          <key>CFBundleVersion</key><string>3</string>
+          <key>CFBundleShortVersionString</key><string>0.3.0</string>
           <key>MinimumOSVersion</key><string>6.0</string>
           <key>UIDeviceFamily</key><array><integer>1</integer></array>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -89,7 +88,7 @@ jobs:
               tabs.selectedSegmentIndex=0;
               [tabs addTarget:self action:@selector(change:) forControlEvents:UIControlEventValueChanged];
               _names=[album(0) mutableCopy];
-              UIView *head=[[UIView alloc] initWithFrame:CGRectMake(0,0,320,276)];
+              UIView *head=[[UIView alloc] initWithFrame:CGRectMake(0,0,320,230)];
               _preview=[[PGFrame alloc] initWithFrame:CGRectMake(86,54,148,148)];
               [head addSubview:tabs]; [head addSubview:_preview];
               UILabel *label=[[UILabel alloc] initWithFrame:CGRectMake(0,202,320,28)];
@@ -99,29 +98,10 @@ jobs:
               label.font=[UIFont boldSystemFontOfSize:14];
               label.text=@"Tap + to add · Tap a row to crop";
               [head addSubview:label];
-              UILabel *caption=[[UILabel alloc] initWithFrame:CGRectMake(14,230,200,40)];
-              caption.backgroundColor=UIColor.clearColor;
-              caption.font=[UIFont boldSystemFontOfSize:15];
-              caption.textColor=label.textColor;
-              caption.text=@"Always show Home Screen +";
-              caption.adjustsFontSizeToFitWidth=YES;
-              [head addSubview:caption];
-              UISwitch *toggle=[[UISwitch alloc] initWithFrame:CGRectMake(224,236,80,30)];
-              toggle.on=[[NSDictionary dictionaryWithContentsOfFile:PGDIR @"/button.plist"][@"always"] boolValue];
-              [toggle addTarget:self action:@selector(togglePlus:) forControlEvents:UIControlEventValueChanged];
-              [head addSubview:toggle];
               self.tableView.tableHeaderView=head;
               _preview.picture.image=photo(_names.count ? _names[0] : nil);
               if (![[NSFileManager defaultManager] createDirectoryAtPath:PGDIR withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@(0700)} error:nil])
                   [self warn:@"Cannot create the local photo folder."];
-          }
-          - (void)togglePlus:(UISwitch *)toggle {
-
-              if (![@{@"always":@(toggle.on)} writeToFile:PGDIR @"/button.plist" atomically:YES]) {
-                  toggle.on=!toggle.on;
-                  [self warn:@"Cannot save Home Screen setting."]; return;
-              }
-              notify_post(PGNOTE);
           }
           - (void)change:(UISegmentedControl *)tabs {
               [self setEditing:NO animated:NO];
@@ -175,7 +155,7 @@ jobs:
           - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return _names.count; }
           - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return @"Home Screen album"; }
           - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-              return @"One photo stays still. Two or more fade every minute. Use Edit to reorder or remove copies. On the Home Screen, hold an app until it wiggles, then tap + on a page with space.";
+              return @"Hold an app until it wiggles. Tap + for Photos, Notes, Weather or Vine. Drag a widget to move it. Tap its × to remove only that widget. Weather uses Open-Meteo. One photo stays still. Albums fade every minute.";
           }
           - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)p {
               UITableViewCell *cell=[t dequeueReusableCellWithIdentifier:@"photo"];
@@ -271,26 +251,25 @@ jobs:
           - (BOOL)isEditing;
           - (BOOL)isJittering;
           @end
-
-          @interface PGPage : NSObject <UIActionSheetDelegate>
+          #import "Tile.h"
+          #import "Weather.h"
+          @interface PGPage : NSObject <UIActionSheetDelegate,UIAlertViewDelegate,UIGestureRecognizerDelegate>
           @property(nonatomic,weak) UIView *page;
           @property(nonatomic,strong) UIButton *plus;
-          @property(nonatomic,strong) PGFrame *frame;
-          @property(nonatomic,strong) NSArray *names;
-          @property(nonatomic,strong) NSString *key;
-          @property(nonatomic) int slot,width,chosen;
-          @property(nonatomic) NSUInteger current;
-          @property(nonatomic) double last;
+          @property(nonatomic,strong) NSString *key,*kind;
+          @property(nonatomic,strong) NSMutableArray *tiles;
+          @property(nonatomic,weak) PGTile *moving,*selected;
+          @property(nonatomic) CGPoint origin;
+          @property(nonatomic) int slot,width;
+          @property(nonatomic) BOOL editing;
           @property(nonatomic,weak) UIActionSheet *sheet;
+          @property(nonatomic,weak) UIAlertView *alert;
+          - (void)reload;
           @end
           static NSHashTable *pages;
           static NSTimer *ticker;
           static int token;
           static char pgOwner;
-          static BOOL alwaysPlus;
-          static void loadButton(void) {
-              alwaysPlus=[[NSDictionary dictionaryWithContentsOfFile:PGDIR @"/button.plist"][@"always"] boolValue];
-          }
           static BOOL wobbling(PGIcons *v) {
               return ([v respondsToSelector:@selector(isEditing)] && [v isEditing]) ||
                      ([v respondsToSelector:@selector(isJittering)] && [v isJittering]);
@@ -317,57 +296,219 @@ jobs:
               CGFloat w=page.bounds.size.width/4, h=page.bounds.size.height/5;
               return CGRectMake((n%4)*w,(n/4)*h,w,h);
           }
-          static unsigned occupied(UIView *page,UIView *button,UIView *frame) {
-              unsigned used=0;
-              for(UIView *v in page.subviews) {
-                  if(v==button || v==frame || v.hidden || v.alpha<.02) continue;
-                  for(int i=0;i<20;i++) {
-                      CGRect r=CGRectIntersection(cell(page,i),v.frame);
-                      if(!CGRectIsNull(r) && r.size.width>16 && r.size.height>16) used|=1u<<i;
+          static char savedCenter, shiftedCenter;
+          static CGRect tileRect(UIView *p,int pos,int width) {
+              CGRect r=CGRectInset(CGRectUnion(cell(p,pos),cell(p,pos+width+3)),6,5);
+              if(width==2) {
+                  CGFloat side=MIN(r.size.width,r.size.height);
+                  r=CGRectMake(CGRectGetMidX(r)-side/2,CGRectGetMidY(r)-side/2,side,side);
+              }
+              return CGRectIntegral(r);
+          }
+          static NSArray *iconsOn(UIView *p) {
+              NSMutableArray *a=[NSMutableArray array];
+              for(UIView *v in p.subviews)
+                  if([v isKindOfClass:NSClassFromString(@"SBIconView")] || [NSStringFromClass(v.class) hasSuffix:@"IconView"]) [a addObject:v];
+              return a;
+          }
+          static CGPoint nativeCenter(UIView *v) {
+              NSValue *last=objc_getAssociatedObject(v,&shiftedCenter);
+              if(last && CGPointEqualToPoint(v.center,last.CGPointValue))return [objc_getAssociatedObject(v,&savedCenter) CGPointValue];
+              return v.center;
+          }
+          static void positionIcons(UIView *p,NSArray *icons,unsigned reserved) {
+              NSArray *ordered=[icons sortedArrayUsingComparator:^NSComparisonResult(UIView *a,UIView *b){
+                  CGPoint x=nativeCenter(a),y=nativeCenter(b);
+                  CGFloat diff=fabs(x.y-y.y)>20 ? x.y-y.y : x.x-y.x;
+                  return diff<0?NSOrderedAscending:(diff>0?NSOrderedDescending:NSOrderedSame);
+              }];
+              int i=0;
+              for(UIView *v in ordered) {
+                  CGPoint original=nativeCenter(v),target=original;
+                  int n=iconSlot(reserved,i++);
+                  if(reserved && n>=0) {
+                      CGRect r=cell(p,n);
+                      target=CGPointMake(round(CGRectGetMidX(r)),round(CGRectGetMidY(r)));
+                  }
+                  if(!CGPointEqualToPoint(target,v.center)) {
+                      objc_setAssociatedObject(v,&savedCenter,[NSValue valueWithCGPoint:original],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                      objc_setAssociatedObject(v,&shiftedCenter,[NSValue valueWithCGPoint:target],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                      v.center=target;
                   }
               }
-              return used;
           }
           @implementation PGPage
-          - (void)reload {
-              NSDictionary *entry=[NSDictionary dictionaryWithContentsOfFile:PGPLACE][_key];
-              _slot=[entry[@"album"] intValue]; _width=[entry[@"width"] intValue];
-              _names=(_slot>=0 && _slot<4 && (_width==2 || _width==4)) ? album(_slot) : nil;
-              _last=0; _current=0; _frame.picture.image=nil; _frame.hidden=YES;
+          - (void)message:(NSString *)msg {
+              [[[UIAlertView alloc] initWithTitle:@"PhotoGlass" message:msg delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
           }
-          - (void)message:(NSString *)message {
-              [[[UIAlertView alloc] initWithTitle:@"PhotoGlass" message:message delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] show];
+          - (unsigned)maskExcept:(PGTile *)excluded {
+              unsigned used=0;
+              for(PGTile *t in _tiles)if(t!=excluded) used|=cells([t.data[@"pos"] intValue],[t.data[@"width"] intValue]);
+              return used;
+          }
+          - (void)addTile:(NSDictionary *)entry {
+              int width=[entry[@"width"] intValue],pos=[entry[@"pos"] intValue];
+              if(!canFit([self maskExcept:nil],pos,width,0)) return;
+              PGTile *t=[[PGTile alloc] initWithFrame:tileRect(_page,pos,width)];
+              t.data=[entry mutableCopy];
+              t.userInteractionEnabled=YES;
+              if([entry[@"kind"] isEqual:@"photo"]) t.names=album([entry[@"album"] intValue]);
+              t.pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(move:)];
+              t.pan.delegate=self; t.pan.enabled=NO;
+              [t addGestureRecognizer:t.pan];
+              UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(open:)];
+              tap.delegate=self; [t addGestureRecognizer:tap];
+              UIButton *x=[UIButton buttonWithType:UIButtonTypeCustom];
+              x.frame=CGRectMake(2,2,30,30); x.backgroundColor=[UIColor colorWithWhite:.06 alpha:.94];
+              x.layer.cornerRadius=15; x.layer.borderWidth=2; x.layer.borderColor=UIColor.whiteColor.CGColor;
+              [x setTitle:@"×" forState:UIControlStateNormal];x.titleLabel.font=[UIFont boldSystemFontOfSize:23];
+              x.accessibilityLabel=@"Remove this widget";
+              [x addTarget:self action:@selector(removeOne:) forControlEvents:UIControlEventTouchUpInside];
+              t.removeButton=x; [t addSubview:x]; t.editing=_editing;
+              [_tiles addObject:t]; [_page addSubview:t]; [t paint];
+          }
+          - (void)reload {
+              if(!_key)return;
+              _moving=nil;
+              for(PGTile *t in _tiles) [t removeFromSuperview];
+              _tiles=[NSMutableArray array];
+              id old=[NSDictionary dictionaryWithContentsOfFile:PGPLACE][_key];
+              if([old isKindOfClass:NSDictionary.class] && old[@"width"]) {
+                  [self addTile:@{@"kind":@"photo",@"pos":@12,@"width":old[@"width"],@"album":old[@"album"]?:@0}];
+              } else if([old isKindOfClass:NSArray.class]) {
+                  for(NSDictionary *entry in old) if([entry isKindOfClass:NSDictionary.class]) [self addTile:entry];
+              }
+          }
+          - (void)save {
+              if(!_key)return;
+              NSMutableDictionary *d=[NSMutableDictionary dictionaryWithContentsOfFile:PGPLACE] ?: [NSMutableDictionary dictionary];
+              NSMutableArray *arr=[NSMutableArray array];
+              for(PGTile *t in _tiles)[arr addObject:t.data];
+              d[_key]=arr;
+              [[NSFileManager defaultManager] createDirectoryAtPath:PGDIR withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@(0700)} error:nil];
+              if(![d writeToFile:PGPLACE atomically:YES]){[self message:@"Could not save your layout."];[self reload];}
+          }
+          - (void)removeOne:(UIButton *)button {
+              PGTile *t=(PGTile *)button.superview;
+              if(!_editing || ![_tiles containsObject:t])return;
+              [t removeFromSuperview];[_tiles removeObjectIdenticalTo:t];[self save];
+              [self arrange];
+          }
+          - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {
+              return ![touch.view isKindOfClass:UIControl.class];
+          }
+          - (void)move:(UIPanGestureRecognizer *)g {
+              PGTile *t=(PGTile *)g.view;
+              if(g.state==UIGestureRecognizerStateBegan){
+                  if(!_editing)return;
+                  _moving=t;_origin=t.center;[_page bringSubviewToFront:t];t.alpha=.82;
+              }
+              if(t!=_moving)return;
+              CGPoint delta=[g translationInView:_page];
+              t.center=CGPointMake(_origin.x+delta.x,_origin.y+delta.y);
+              if(g.state==UIGestureRecognizerStateChanged || g.state==UIGestureRecognizerStateBegan)return;
+              int width=[t.data[@"width"] intValue];
+              int col=MAX(0,MIN(4-width,(int)lround(t.center.x*4/_page.bounds.size.width-width/2.0)));
+              int row=MAX(0,MIN(3,(int)lround(t.center.y*5/_page.bounds.size.height-1)));
+              int pos=row*4+col;
+              _moving=nil;t.alpha=1;
+              if(g.state==UIGestureRecognizerStateEnded && canFit([self maskExcept:t],pos,width,(int)iconsOn(_page).count)){
+                  t.data[@"pos"]=@(pos);[self save];
+              }
+              [UIView animateWithDuration:.18 animations:^{[self arrange];}];
+          }
+          - (void)arrange {
+              UIView *p=_page;if(!p || _moving)return;
+              NSArray *icons=iconsOn(p);
+              unsigned used=0;
+              for(PGTile *t in _tiles){
+                  int pos=[t.data[@"pos"] intValue],w=[t.data[@"width"] intValue];
+                  BOOL fits=canFit(used,pos,w,(int)icons.count);
+                  t.hidden=!fits;
+                  if(!fits)continue;
+                  used|=cells(pos,w);
+                  CGRect r=tileRect(p,pos,w);
+                  if(!CGRectEqualToRect(t.frame,r)) t.frame=r;
+                  t.editing=_editing;
+                  if(t.names) [t paint];
+              }
+              positionIcons(p,icons,used);
+          }
+          - (void)menu:(NSString *)title items:(NSArray *)items tag:(int)tag {
+              UIActionSheet *s=[[UIActionSheet alloc] initWithTitle:title delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
+              for(NSString *item in items) [s addButtonWithTitle:item];
+              s.cancelButtonIndex=[s addButtonWithTitle:@"Cancel"];s.tag=tag;self.sheet=s;
+              [s showInView:_page.window];
           }
           - (void)pick {
-              if (_sheet || !_page.window) return;
-              UIActionSheet *s=[[UIActionSheet alloc] initWithTitle:@"Choose a PhotoGlass album" delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
-              for(int i=0;i<4;i++) [s addButtonWithTitle:[NSString stringWithFormat:@"Album %d  ·  %lu photos",i+1,(unsigned long)album(i).count]];
-              [s addButtonWithTitle:@"Remove frame from this page"];
-              s.cancelButtonIndex=[s addButtonWithTitle:@"Cancel"];
-              s.tag=1; self.sheet=s; [s showInView:_page.window];
+              if(!_editing || _sheet || !_page.window)return;
+              [self menu:@"Add a widget" items:@[@"Photos",@"Notes",@"Weather",@"Vine"] tag:1];
           }
-          - (void)actionSheet:(UIActionSheet *)sheet didDismissWithButtonIndex:(NSInteger)i {
+          - (void)actionSheet:(UIActionSheet *)s didDismissWithButtonIndex:(NSInteger)i {
               _sheet=nil;
-              if (i<0 || i==sheet.cancelButtonIndex || !_page.window || !_key) return;
-              if (sheet.tag==1 && i<4) {
-                  _chosen=(int)i;
-                  if(!album(_chosen).count) { [self message:@"Add photos to this album in the PhotoGlass app first."]; return; }
-                  UIActionSheet *sizes=[[UIActionSheet alloc] initWithTitle:@"Frame size" delegate:self cancelButtonTitle:@"Cancel" destructiveButtonTitle:nil otherButtonTitles:@"Square   2 × 2",@"Wide   4 × 2",nil];
-                  sizes.tag=2; self.sheet=sizes; [sizes showInView:_page.window]; return;
+              if(i<0 || i==s.cancelButtonIndex || !_page.window)return;
+              if(s.tag==1){
+                  _kind=@[@"photo",@"note",@"weather",@"vine"][i];
+                  _slot=0;
+                  if(i==0){[self menu:@"Choose photos" items:@[@"Album 1",@"Album 2",@"Album 3",@"Album 4"] tag:2];return;}
               }
-              NSMutableDictionary *d=[NSMutableDictionary dictionaryWithContentsOfFile:PGPLACE] ?: [NSMutableDictionary dictionary];
-              if (sheet.tag==1) [d removeObjectForKey:_key];
-              else {
-                  int width=i==0 ? 2 : 4;
-                  if(findSpace(occupied(_page,_plus,_frame),width)<0) {
-                      [self message:@"Move some icons to another page to make room for the frame."]; return;
-                  }
-                  d[_key]=@{@"album":@(_chosen),@"width":@(width)};
+              if(s.tag==2){
+                  _slot=(int)i;
+                  if(!album(_slot).count){[self message:@"Add photos to that album in PhotoGlass first."];return;}
               }
-              if(![d writeToFile:PGPLACE atomically:YES]) [self message:@"Open PhotoGlass first and add a photo."];
-              [self reload];
+              if(s.tag<3){[self menu:@"Choose size" items:@[@"Square   2 × 2",@"Wide   4 × 2"] tag:3];return;}
+              if(s.tag==3){
+                  _width=i==0?2:4;
+                  if(_width==4) { [self menu:@"Choose rows" items:@[@"Top two rows",@"Rows 2 and 3",@"Rows 3 and 4",@"Bottom two rows"] tag:4];return; }
+              }
+              unsigned mask=[self maskExcept:nil];
+              int pos=s.tag==4?(int)i*4:findSpace(mask,_width);
+              if(!canFit(mask,pos,_width,(int)iconsOn(_page).count)){
+                  [self message:@"Make room by moving icons to another page or moving a widget out of those rows."];return;
+              }
+              [self addTile:@{@"kind":_kind,@"width":@(_width),@"pos":@(pos),@"album":@(_slot)}];
+              [self save];[self arrange];
+              if(_plus)[_page bringSubviewToFront:_plus];
           }
-          - (void)dealloc { _sheet.delegate=nil; }
+          - (void)open:(UITapGestureRecognizer *)tap {
+              if(_editing || _alert)return;
+              PGTile *t=(PGTile *)tap.view;
+              NSString *k=t.data[@"kind"];
+              if([k isEqual:@"vine"]){
+                  NSURL *url=[NSURL URLWithString:@"vine://"];
+                  if(![UIApplication.sharedApplication openURL:url])[self message:@"This version of Vine did not open vine://."];
+                  return;
+              }
+              if([k isEqual:@"photo"]){
+                  if(t.names.count>1){t.last=-100;[t paint];}
+                  return;
+              }
+              BOOL note=[k isEqual:@"note"];
+              _selected=t;
+              UIAlertView *a=[[UIAlertView alloc] initWithTitle:note?@"Quick note":@"Weather · °C" message:note?@"Saved on this widget only.":@"Enter a city to send to Open-Meteo. Tap Update to refresh." delegate:self cancelButtonTitle:@"Cancel" otherButtonTitles:(note?@"Save":@"Update"),nil];
+              a.alertViewStyle=UIAlertViewStylePlainTextInput;
+              [a textFieldAtIndex:0].text=t.data[note?@"note":@"query"];
+              a.tag=note?1:2;_alert=a;[a show];
+          }
+          - (void)alertView:(UIAlertView *)a clickedButtonAtIndex:(NSInteger)i {
+              PGTile *t=_selected;
+              if(!t || i==a.cancelButtonIndex || ![_tiles containsObject:t])return;
+              NSString *value=[[a textFieldAtIndex:0].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+              if(a.tag==1){
+                  if(value.length) t.data[@"note"]=value;
+                  else [t.data removeObjectForKey:@"note"];
+                  [t paint];[self save];return;
+              }
+              if(value.length<2 || value.length>100){[self message:@"Enter a city name."];return;}
+              fetchWeather(value,^(NSDictionary *result){
+                  if(![self.tiles containsObject:t])return;
+                  if(!result){[self message:@"Weather lookup failed. Check spelling and connection. Older iOS versions may not support the secure connection."];return;}
+                  [t.data addEntriesFromDictionary:result];[t paint];[self save];
+              });
+          }
+          - (void)dealloc {
+              _sheet.delegate=nil;_alert.delegate=nil;
+          }
           - (void)tick:(BOOL)editing {
               UIView *p=_page;
               if(!p.window || p.hidden || p.bounds.size.height<310) { _plus.hidden=YES; return; }
@@ -384,7 +525,7 @@ jobs:
                   if(editing) break;
                   if([NSStringFromClass(v.class) hasSuffix:@"IconView"]) editing=wobbling((PGIcons *)v);
               }
-              BOOL show=editing || alwaysPlus;
+              _editing=editing; BOOL show=editing;
               if(show && !_plus) {
                   _plus=[UIButton buttonWithType:UIButtonTypeCustom];
                   [_plus setTitle:@"+" forState:UIControlStateNormal];
@@ -407,26 +548,8 @@ jobs:
                   if(p.subviews.lastObject!=_plus) [p bringSubviewToFront:_plus];
               }
               _plus.hidden=!show;
-              if(!_names.count) { _frame.hidden=YES; return; }
-              int pos=findSpace(occupied(p,_plus,_frame),_width);
-              if(pos<0) { _frame.hidden=YES; return; }
-              CGRect r=CGRectInset(CGRectUnion(cell(p,pos),cell(p,pos+4+_width-1)),7,6);
-              if(_width==2) {
-                  CGFloat side=MIN(r.size.width,r.size.height);
-                  r=CGRectMake(CGRectGetMidX(r)-side/2,CGRectGetMidY(r)-side/2,side,side);
-              }
-              if(!_frame) { _frame=[[PGFrame alloc] initWithFrame:r]; [p insertSubview:_frame atIndex:0]; }
-              _frame.frame=CGRectIntegral(r); _frame.hidden=NO; _frame.alpha=editing ? .58 : 1;
-              double now=CACurrentMediaTime();
-              if(_last && (_names.count==1 || now-_last<60)) return;
-              BOOL fade=_last>0;
-              if(fade) _current=(_current+1)%_names.count;
-              _last=now;
-              NSString *name=_names[_current];
-              UIImage *im=_width==2 ? photo([@"sq-" stringByAppendingString:name]) : nil;
-              if(!im) im=photo(name);
-              if(fade) [UIView transitionWithView:_frame.picture duration:1 options:UIViewAnimationOptionTransitionCrossDissolve animations:^{self.frame.picture.image=im;} completion:nil];
-              else _frame.picture.image=im;
+              if(!editing && _moving){ _moving.alpha=1; _moving=nil; }
+              [self arrange];
           }
           + (void)pulse:(NSTimer *)timer {
               Class cls=NSClassFromString(@"SBIconController");
@@ -444,9 +567,7 @@ jobs:
           __attribute__((constructor)) static void startGlass(void) {
               dispatch_async(dispatch_get_main_queue(), ^{
                   pages=[NSHashTable weakObjectsHashTable];
-                  loadButton();
                   notify_register_dispatch(PGNOTE,&token,dispatch_get_main_queue(),^(int t){
-                      loadButton();
                       for(PGPage *p in pages.allObjects) if(p.key) [p reload];
                   });
                   ticker=[NSTimer scheduledTimerWithTimeInterval:.55 target:PGPage.class selector:@selector(pulse:) userInfo:nil repeats:YES];
@@ -498,16 +619,173 @@ jobs:
           - (void)layoutSubviews { [super layoutSubviews]; _shine.frame=self.bounds; }
           @end
           END_PG
-          cat > Grid.h <<'END_PG'
-          static int findSpace(unsigned used, int width) {
-              if(width!=2 && width!=4) return -1;
-              unsigned row=(1u<<width)-1;
-              for(int y=3;y>=0;y--)
-                  for(int x=0;x<=4-width;x++){
-                      int pos=4*y+x;
-                      if(!(used & ((row|(row<<4))<<pos))) return pos;
+          cat > Tile.h <<'END_PG'
+          static UIColor *ink(unsigned c) {
+              return [UIColor colorWithRed:(c>>16)/255.0 green:((c>>8)&255)/255.0 blue:(c&255)/255.0 alpha:1];
+          }
+          static void fill(unsigned c,CGRect r) { [ink(c) setFill]; UIRectFill(r); }
+          static void band(CGRect r,unsigned a,unsigned b) {
+              CGContextRef ctx=UIGraphicsGetCurrentContext();
+              CGContextSaveGState(ctx); CGContextClipToRect(ctx,r);
+              CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();
+              CGGradientRef g=CGGradientCreateWithColors(space,(__bridge CFArrayRef)@[(id)ink(a).CGColor,(id)ink(b).CGColor],NULL);
+              CGContextDrawLinearGradient(ctx,g,r.origin,CGPointMake(r.origin.x,CGRectGetMaxY(r)),0);
+              CGGradientRelease(g); CGColorSpaceRelease(space); CGContextRestoreGState(ctx);
+          }
+          static void words(NSString *s,CGRect r,CGFloat size,unsigned c) {
+              [ink(c) setFill];
+              [s drawInRect:r withFont:[UIFont boldSystemFontOfSize:size] lineBreakMode:NSLineBreakByTruncatingTail alignment:NSTextAlignmentCenter];
+          }
+          static NSString *sky(int code) {
+              if(code==0)return @"Clear";
+              if(code<=3)return @"Cloudy";
+              if(code<=48)return @"Fog";
+              if(code<=57)return @"Drizzle";
+              if(code<=67)return @"Rain";
+              if(code<=77 || code==85 || code==86)return @"Snow";
+              return code>=95 ? @"Thunderstorms" : @"Showers";
+          }
+          static UIImage *art(NSDictionary *d,CGSize size) {
+              CGFloat w=size.width,h=size.height;
+              UIGraphicsBeginImageContextWithOptions(size,YES,0);
+              CGContextRef c=UIGraphicsGetCurrentContext();
+              NSString *kind=d[@"kind"];
+              if([kind isEqual:@"note"]) {
+                  band(CGRectMake(0,0,w,h),0xfff8cf,0xffe491);
+                  for(int y=53;y<h;y+=20)fill(0xb4bfab,CGRectMake(0,y,w,.5));
+                  fill(0xe9aa89,CGRectMake(12,30,1,h));
+                  band(CGRectMake(0,0,w,30),0x935232,0x401f15);
+                  for(int x=5;x<w-5;x+=5)fill(0xe5b78f,CGRectMake(x,25,3,1));
+                  words(@"Notes",CGRectMake(0,3,w,21),16,0xfff0cc);
+                  [ink(0x413326) setFill];
+                  [(d[@"note"] ?: @"Tap to write…") drawInRect:CGRectMake(18,34,w-24,h-38) withFont:([UIFont fontWithName:@"MarkerFelt-Thin" size:16] ?: [UIFont systemFontOfSize:15]) lineBreakMode:NSLineBreakByWordWrapping];
+              } else if([kind isEqual:@"vine"]) {
+                  band(CGRectMake(0,0,w,h),0x1bcfb0,0x006959);
+                  for(int x=0;x<w;x+=12)for(int y=0;y<h;y+=12){
+                      [[UIColor colorWithWhite:1 alpha:.065] setFill];
+                      CGContextFillEllipseInRect(c,CGRectMake(x,y,2,2));
                   }
+                  CGContextSaveGState(c);
+                  CGFloat scale=MIN(1.15,(h-67)/70);
+                  CGContextTranslateCTM(c,w/2-35*scale,9); CGContextScaleCTM(c,scale,scale);
+                  CGContextSetShadowWithColor(c,CGSizeMake(0,3),3,ink(0x005849).CGColor);
+                  UIBezierPath *v=[UIBezierPath bezierPath];
+                  [v moveToPoint:CGPointMake(9,19)];
+                  [v addCurveToPoint:CGPointMake(32,61) controlPoint1:CGPointMake(11,38) controlPoint2:CGPointMake(17,52)];
+                  [v addQuadCurveToPoint:CGPointMake(51,39) controlPoint:CGPointMake(44,55)];
+                  [v moveToPoint:CGPointMake(61,40)];
+                  [v addCurveToPoint:CGPointMake(38,18) controlPoint1:CGPointMake(45,42) controlPoint2:CGPointMake(38,29)];
+                  [v addCurveToPoint:CGPointMake(56,24) controlPoint1:CGPointMake(38,-2) controlPoint2:CGPointMake(62,1)];
+                  [UIColor.whiteColor setStroke]; v.lineWidth=10; v.lineCapStyle=kCGLineCapRound; v.lineJoinStyle=kCGLineJoinRound; [v stroke];
+                  CGContextRestoreGState(c);
+                  words(@"Vine",CGRectMake(0,h-59,w,27),21,0xffffff);
+                  band(CGRectMake(0,h-32,w,32),0x086454,0x023f38);
+                  words(@"Tap to explore your feed",CGRectMake(0,h-25,w,22),w<200?10.5:15,0xffffff);
+              } else {
+                  band(CGRectMake(0,0,w,h),0x155098,0x86cff9);
+                  BOOL ready=d[@"temp"]!=nil;
+                  int code=[d[@"code"] intValue];
+                  words(d[@"city"] ?: @"Weather",CGRectMake(4,6,w-8,20),15,0xffffff);
+                  CGFloat x=w/2-(ready?32:0);
+                  if(code<3) {
+                      CGContextSaveGState(c);
+                      CGContextSetShadowWithColor(c,CGSizeZero,12,ink(0xffda73).CGColor);
+                      [ink(0xffcc37) setFill]; CGContextFillEllipseInRect(c,CGRectMake(x-19,34,38,38)); CGContextRestoreGState(c);
+                  }
+                  if(code>0 || !ready){
+                      [ink(0xe8f5fc) setFill];
+                      CGContextFillEllipseInRect(c,CGRectMake(x-24,53,52,21));
+                      CGContextFillEllipseInRect(c,CGRectMake(x-14,40,30,30));
+                      CGContextFillEllipseInRect(c,CGRectMake(x+5,48,20,20));
+                  }
+                  if(ready) words([NSString stringWithFormat:@"%.0f°",[d[@"temp"] doubleValue]],CGRectMake(w/2-2,33,70,43),30,0xffffff);
+                  words(ready?sky(code):@"Tap to set city",CGRectMake(0,78,w,20),14,0xffffff);
+                  band(CGRectMake(0,h-39,w,39),0x286298,0x133b65);
+                  words(d[@"stamp"] ?: @"Celsius",CGRectMake(0,h-36,w,16),11,0xffffff);
+                  words(@"Open-Meteo",CGRectMake(0,h-19,w,15),10,0xc0e5ff);
+              }
+              UIImage *result=UIGraphicsGetImageFromCurrentImageContext();
+              UIGraphicsEndImageContext(); return result;
+          }
+          @interface PGTile : PGFrame
+          @property(nonatomic,strong) NSMutableDictionary *data;
+          @property(nonatomic,strong) UIButton *removeButton;
+          @property(nonatomic,strong) UIPanGestureRecognizer *pan;
+          @property(nonatomic,strong) NSArray *names;
+          @property(nonatomic) NSUInteger current;
+          @property(nonatomic) double last;
+          @property(nonatomic) BOOL editing;
+          @end
+          @implementation PGTile
+          - (void)paint {
+              if(![_data[@"kind"] isEqual:@"photo"]) {
+                  self.picture.image=art(_data,self.bounds.size); return;
+              }
+              if(!_names.count) { self.picture.image=nil; return; }
+              double now=CACurrentMediaTime();
+              if(_last && (_names.count==1 || now-_last<60))return;
+              if(_last) _current=(_current+1)%_names.count;
+              NSString *name=_names[_current];
+              UIImage *im=[_data[@"width"] intValue]==2?photo([@"sq-" stringByAppendingString:name]):nil;
+              if(!im)im=photo(name);
+              if(_last) [UIView transitionWithView:self.picture duration:1 options:UIViewAnimationOptionTransitionCrossDissolve animations:^{self.picture.image=im;} completion:nil];
+              else self.picture.image=im;
+              _last=now;
+          }
+          - (void)setEditing:(BOOL)on {
+              _removeButton.hidden=!on;
+              if(_editing==on)return;
+              _editing=on; _pan.enabled=on;
+              if(!on) { [self.layer removeAnimationForKey:@"pgTilt"]; return; }
+              CABasicAnimation *a=[CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+              a.fromValue=@(-0.012); a.toValue=@0.012; a.autoreverses=YES; a.repeatCount=HUGE_VALF; a.duration=.135;
+              [self.layer addAnimation:a forKey:@"pgTilt"];
+          }
+          @end
+          END_PG
+          cat > Weather.h <<'END_PG'
+          static void requestJSON(NSString *url,void (^done)(NSDictionary *)) {
+              NSURL *u=[NSURL URLWithString:url];
+              if(!u) { done(nil);return; }
+              NSURLRequest *r=[NSURLRequest requestWithURL:u cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:15];
+              [NSURLConnection sendAsynchronousRequest:r queue:NSOperationQueue.mainQueue completionHandler:^(NSURLResponse *r,NSData *bytes,NSError *err){
+                  id obj=(!err && bytes.length && bytes.length<65536)?[NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil]:nil;
+                  done([obj isKindOfClass:NSDictionary.class]?obj:nil);
+              }];
+          }
+          static void fetchWeather(NSString *city,void (^done)(NSDictionary *)) {
+              NSString *q=CFBridgingRelease(CFURLCreateStringByAddingPercentEscapes(NULL,(__bridge CFStringRef)city,NULL,CFSTR(":/?&=+#%"),kCFStringEncodingUTF8));
+              requestJSON([NSString stringWithFormat:@"https://geocoding-api.open-meteo.com/v1/search?count=1&name=%@",q],^(NSDictionary *data){
+                  NSArray *items=data[@"results"];
+                  if(![items isKindOfClass:NSArray.class] || !items.count || ![items[0] isKindOfClass:NSDictionary.class]) {done(nil);return;}
+                  NSDictionary *item=items[0];
+                  if(![item[@"name"] isKindOfClass:NSString.class] || ![item[@"latitude"] isKindOfClass:NSNumber.class] || ![item[@"longitude"] isKindOfClass:NSNumber.class]) {done(nil);return;}
+                  requestJSON([NSString stringWithFormat:@"https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code",[item[@"latitude"] doubleValue],[item[@"longitude"] doubleValue]],^(NSDictionary *result){
+                      NSDictionary *now=result[@"current"];
+                      if(![now isKindOfClass:NSDictionary.class] || ![now[@"temperature_2m"] isKindOfClass:NSNumber.class] || ![now[@"weather_code"] isKindOfClass:NSNumber.class]) { done(nil);return; }
+                      NSDateFormatter *fmt=[NSDateFormatter new];fmt.dateFormat=@"dd MMM HH:mm";
+                      done(@{@"city":item[@"name"],@"query":city,@"temp":now[@"temperature_2m"],@"code":now[@"weather_code"],@"stamp":[fmt stringFromDate:[NSDate date]]});
+                  });
+              });
+          }
+          END_PG
+          cat > Grid.h <<'END_PG'
+          static unsigned cells(int n,int width) {
+              if ((width!=2 && width!=4) || n<0 || n>=16 || (n%4)+width>4) return 0;
+              unsigned row=(1u<<width)-1;
+              return (row|(row<<4))<<n;
+          }
+          static int findSpace(unsigned used,int width) {
+              for(int n=0;n<16;n++) if(cells(n,width) && !(used&cells(n,width))) return n;
               return -1;
+          }
+          static int iconSlot(unsigned reserved,int ordinal) {
+              for(int n=0;n<20;n++) if (!(reserved&(1u<<n)) && ordinal--==0) return n;
+              return -1;
+          }
+          static int canFit(unsigned used,int pos,int width,int icons) {
+              unsigned area=cells(pos,width);
+              return area && !(area&used) && __builtin_popcount(used|area)+icons<=20;
           }
           END_PG
           cat > assets.sh <<'END_PG'
@@ -547,26 +825,35 @@ jobs:
                   off+=size
               assert sign and version, "Check deployment target and signing command for "+f
           PY
-          dpkg-deb -Zgzip --uniform-compression --root-owner-group -b "$work" out/PhotoGlass_0.2.0_iphoneos-arm.deb
+          dpkg-deb -Zgzip --uniform-compression --root-owner-group -b "$work" out/PhotoGlass_0.3.0_iphoneos-arm.deb
           dpkg-deb -c out/*.deb
           END_PG
           cat > test.c <<'END_PG'
-          #include <assert.h>
           #include <stdio.h>
+          #include <assert.h>
           #include "Grid.h"
-          int main(void) {
-           for (unsigned used=0; used<(1u<<20); ++used)
-           for(int w=2;w<=4;w+=2) {
-             int expected=-1;
-             for(int y=0;y<4;y++) for(int x=4-w;x>=0;x--){
-               int clear=1;
-               for(int j=y;j<y+2;j++) for(int i=x;i<x+w;i++)
-                 if(used&(1u<<(4*j+i))) clear=0;
-               if(clear) expected=y*4+x;
+          int main(void){
+           for(unsigned mask=0;mask<(1u<<20);mask++){
+             int ord=0;
+             for(int i=0;i<20;i++) if(!(mask&(1u<<i)))assert(iconSlot(mask,ord++)==i);
+             assert(iconSlot(mask,ord)==-1);
+             for(int w=2;w<=4;w+=2){
+               int expected=-1;
+               for(int pos=0;pos<20;pos++){
+                 int free=(pos/4<4 && pos%4+w<=4);
+                 for(int j=0;j<w;j++)if(mask&(1u<<(pos+j)) || mask&(1u<<(pos+4+j))) free=0;
+                 assert(canFit(mask,pos,w,0)==free);
+                 if(free && expected<0)expected=pos;
+               }
+               assert(findSpace(mask,w)==expected);
              }
-             assert(findSpace(used,w)==expected);
            }
-           puts("2097152 placements passed");
+           assert(cells(0,4)==255 && canFit(0,0,4,12) && !canFit(0,0,4,13));
+           unsigned a=cells(0,4),b=cells(8,2),c=cells(10,2);
+           assert(canFit(a|b,10,2,4) && !canFit(a|b,9,2,0));
+           assert(((a|b|c)&~b)==(a|c));
+           assert(canFit(a|c,12,2,4));
+           puts("All 1,048,576 masks passed. Top placement, icon slots, collision, move and single deletion passed.");
           }
           END_PG
           gcc -O2 -Wall -Werror test.c -o grid-test
@@ -645,10 +932,14 @@ jobs:
           done >> Release
 
           grep -qx 'Package: ie.morgan.photoglass' Packages
+          grep -qx 'Filename: debs/PhotoGlass_0.3.0_iphoneos-arm.deb' Packages
+          test "$(dpkg-deb -f debs/PhotoGlass_0.3.0_iphoneos-arm.deb Version)" = 0.3.0
           gzip -dc Packages.gz | cmp - Packages
           bzip2 -dc Packages.bz2 | cmp - Packages
           while read -r filename; do test -s "$filename"; done < <(sed -n 's/^Filename: //p' Packages)
           sha256sum debs/*.deb
+      - name: Record build version
+        run: echo "PhotoGlass 0.3.0 · Extract Cydia-ready and upload debs and the four indexes to the repository root." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: Cydia-ready
