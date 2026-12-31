@@ -1,14 +1,14 @@
 Package: ie.morgan.photoglass
-Version: 0.1.0
+Version: 0.2.0
 Architecture: iphoneos-arm
 Maintainer: Morgan
-Installed-Size: 168
+Installed-Size: 184
 Depends: mobilesubstrate, firmware (>= 6.0), firmware (<< 7.0)
-Filename: debs/PhotoGlass_0.1.0_iphoneos-arm.deb
-Size: 41448
-MD5sum: e658b9a1f64448459b80d51a97e1181e
-SHA1: 82747d0bc0f3a75fbe8ed521943e232f4bb92a9e
-SHA256: 8488a5271b1a61059c7e296d54cbd3abb9290f38efb2dde21070d0812c389b31
+Filename: debs/PhotoGlass_0.2.0_iphoneos-arm.deb
+Size: 44206
+MD5sum: bae3dee781ab81d0e3a765210ac90fde
+SHA1: 37d1381aea69411f05aa3643cc38d9ecd8f3196c
+SHA256: 2714b5707355f7ce5cc084e491fd779305b9f38fc84530c85e0fdcad89d156ae
 Section: Tweaks
 Description: Local photo album and experimental iPhone 5 Home Screen photo frame.
 Author: Morgan
