@@ -1,0 +1,53 @@
+
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Morgan’s Repo</title>
+<style>body{margin:0;background:#ccd4df;background:-webkit-repeating-linear-gradient(left,#cbd3df 0,#cbd3df 2px,#d3dae4 2px,#d3dae4 5px);color:#293951;font:16px/1.5 Helvetica,Arial,sans-serif}h1{text-align:center;background:#567196;background:-webkit-linear-gradient(top,#abbcd2,#718aa9 49%,#587598 51%,#405e84);color:white;text-shadow:0 -1px 1px #234;font-size:21px;padding:8px;margin:0;box-shadow:0 1px 3px #567}section{max-width:440px;margin:28px auto;padding:0 14px}article{padding:15px;background:white;border-radius:12px;border:1px solid #939fad;box-shadow:0 1px white}p{margin:6px 0}small{color:#516781}a{word-break:break-all;color:#315b90}</style>
+<h1>Morgan’s Repo</h1><section><article><b>PhotoGlass</b><p>Photo widgets for the iOS 6 Home Screen.</p><small>Planned · No package available yet</small></article><p>Source address</p><article><a href="./">https://iimorgany2k-coder.github.io/repo/</a></article></section>
+
+
+# Morgan’s Repo
+
+Empty, unsigned Cydia source for testing. No PhotoGlass binary is included.
+Create a public GitHub repository named repo under iimorgany2k-coder only if you want to publish these files. Upload the extracted contents at the repository root, including the indexes. In Settings → Pages select Deploy from a branch, main and / (root), then Save. Check https://iimorgany2k-coder.github.io/repo/ and Packages.bz2 there before trying the source in Cydia. Legacy HTTPS compatibility is untested.
+
+Keep personal photos and credentials out of Git. For future releases on Debian with dpkg-dev, gzip and bzip2 installed, place tested packages in debs/, run sh update.sh, update index.html and commit the packages and refreshed indexes together.
+
+Origin: Morgan's Repo
+Label: Morgan's Repo
+Suite: stable
+Codename: ios6
+Architectures: iphoneos-arm
+Components: main
+Description: Morgan's iOS 6 packages
+MD5Sum:
+ d41d8cd98f00b204e9800998ecf8427e 0 Packages
+ 7029066c27ac6f5ef18d660d5741979a 20 Packages.gz
+ 4059d198768f9f8dc9372dc1c54bc3c3 14 Packages.bz2
+SHA256:
+ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 0 Packages
+ 59869db34853933b239f1e2219cf7d431da006aa919635478511fabbfc8849d2 20 Packages.gz
+ d3dda84eb03b9738d118eb2be78e246106900493c0ae07819ad60815134a8058 14 Packages.bz2
+
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+mkdir -p debs
+dpkg-scanpackages debs /dev/null > Packages.new
+mv Packages.new Packages
+gzip -nc Packages > Packages.gz
+bzip2 -c Packages > Packages.bz2
+cat > Release <<'END'
+Origin: Morgan's Repo
+Label: Morgan's Repo
+Suite: stable
+Codename: ios6
+Architectures: iphoneos-arm
+Components: main
+Description: Morgan's iOS 6 packages
+END
+for alg in MD5Sum SHA256; do
+ echo "$alg:"
+ for f in Packages Packages.gz Packages.bz2; do
+   if [ "$alg" = MD5Sum ]; then cmd=md5sum; else cmd=sha256sum; fi
+   echo " $($cmd "$f" | cut -d' ' -f1) $(wc -c < "$f") $f"
+ done
+done >> Release
